@@ -22,23 +22,34 @@ type Client struct {
 	prefix string
 }
 
-func (rc *Client) XPublish(ctx context.Context, queue string, data any) error {
+func (c *Client) XPublish(ctx context.Context, queue string, data any) error {
 	// 使用 XAdd 向 Stream 中添加消息
-	_, err := rc.XAdd(ctx, queue, data)
+	_, err := c.XAdd(ctx, queue, data)
 	if err != nil {
 		return fmt.Errorf("failed to publish message: %v", err)
 	}
 	return nil
 }
 
-func (rc *Client) XSubscribe(ctx context.Context, topic string, handler MessageHandler) error {
+func (c *Client) Ping(ctx context.Context) error {
+	if _, err := c.rdb.Ping(ctx).Result(); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (c *Client) GetClient() *redis.Client {
+	return c.rdb
+}
+
+func (c *Client) XSubscribe(ctx context.Context, topic string, handler MessageHandler) error {
 	defer func() {
 		fmt.Println("Redis stream 已退出！！")
 	}()
 	lastID := "0"
 	for {
 		ctx := ctx
-		result, err := rc.XRead(ctx, topic, lastID)
+		result, err := c.XRead(ctx, topic, lastID)
 		if err != nil {
 			fmt.Printf("❌ failed to read from stream: %v\n", err)
 			time.Sleep(time.Second) // 防止频繁重试
@@ -59,7 +70,7 @@ func (rc *Client) XSubscribe(ctx context.Context, topic string, handler MessageH
 					continue
 				}
 
-				if _, err := rc.XDel(ctx, topic, message.ID).Result(); err != nil {
+				if _, err := c.XDel(ctx, topic, message.ID).Result(); err != nil {
 					fmt.Printf("⚠️ failed to delete message: %v\n", err)
 					continue
 				}
@@ -73,121 +84,121 @@ func (rc *Client) XSubscribe(ctx context.Context, topic string, handler MessageH
 	}
 }
 
-func (rc *Client) getKey(key string) string {
-	return fmt.Sprintf("%s%s", rc.prefix, key)
+func (c *Client) getKey(key string) string {
+	return fmt.Sprintf("%s%s", c.prefix, key)
 }
 
-func (rc *Client) Set(ctx context.Context, key string, value interface{}, expiration time.Duration) *redis.StatusCmd {
-	return rc.rdb.Set(ctx, rc.getKey(key), value, expiration)
+func (c *Client) Set(ctx context.Context, key string, value interface{}, expiration time.Duration) *redis.StatusCmd {
+	return c.rdb.Set(ctx, c.getKey(key), value, expiration)
 }
 
-func (rc *Client) Get(ctx context.Context, key string) *redis.StringCmd {
-	return rc.rdb.Get(ctx, rc.getKey(key))
+func (c *Client) Get(ctx context.Context, key string) *redis.StringCmd {
+	return c.rdb.Get(ctx, c.getKey(key))
 }
 
-func (rc *Client) HGetAll(ctx context.Context, key string) *redis.StringStringMapCmd {
-	return rc.rdb.HGetAll(ctx, rc.getKey(key))
+func (c *Client) HGetAll(ctx context.Context, key string) *redis.StringStringMapCmd {
+	return c.rdb.HGetAll(ctx, c.getKey(key))
 }
 
-func (rc *Client) SMembers(ctx context.Context, key string) *redis.StringSliceCmd {
-	return rc.rdb.SMembers(ctx, rc.getKey(key))
+func (c *Client) SMembers(ctx context.Context, key string) *redis.StringSliceCmd {
+	return c.rdb.SMembers(ctx, c.getKey(key))
 }
-func (rc *Client) SAdd(ctx context.Context, key string, members ...interface{}) *redis.IntCmd {
-	return rc.rdb.SAdd(ctx, rc.getKey(key), members...)
+func (c *Client) SAdd(ctx context.Context, key string, members ...interface{}) *redis.IntCmd {
+	return c.rdb.SAdd(ctx, c.getKey(key), members...)
 }
-func (rc *Client) Del(ctx context.Context, keys ...string) *redis.IntCmd {
+func (c *Client) Del(ctx context.Context, keys ...string) *redis.IntCmd {
 	keyWithPrefix := make([]string, len(keys))
 	for i, key := range keys {
-		keyWithPrefix[i] = rc.getKey(key)
+		keyWithPrefix[i] = c.getKey(key)
 	}
-	return rc.rdb.Del(ctx, keyWithPrefix...)
+	return c.rdb.Del(ctx, keyWithPrefix...)
 }
 
-func (rc *Client) XAdd(ctx context.Context, queue string, data any) (string, error) {
+func (c *Client) XAdd(ctx context.Context, queue string, data any) (string, error) {
 	marshal, err := json.Marshal(data)
 	if err != nil {
 		return "", err
 	}
-	queue = rc.getKey(queue)
-	return rc.rdb.XAdd(ctx, &redis.XAddArgs{
+	queue = c.getKey(queue)
+	return c.rdb.XAdd(ctx, &redis.XAddArgs{
 		Stream: queue, // Stream 名称,
 		Values: map[string]interface{}{"message": string(marshal)},
 	}).Result()
 }
 
-func (rc *Client) XRead(ctx context.Context, topic, lastID string) ([]redis.XStream, error) {
-	log.Println("rc => ", rc)
-	topic = rc.getKey(topic)
-	return rc.rdb.XRead(ctx, &redis.XReadArgs{
+func (c *Client) XRead(ctx context.Context, topic, lastID string) ([]redis.XStream, error) {
+	log.Println("rc => ", c)
+	topic = c.getKey(topic)
+	return c.rdb.XRead(ctx, &redis.XReadArgs{
 		Streams: []string{topic, lastID},
 		Block:   0, // 阻塞等待新消息
 		Count:   1, // 每次读取一条消息
 	}).Result()
 }
 
-func (rc *Client) XDel(ctx context.Context, stream string, ids ...string) *redis.IntCmd {
-	stream = rc.getKey(stream)
-	return rc.rdb.XDel(ctx, stream, ids...)
+func (c *Client) XDel(ctx context.Context, stream string, ids ...string) *redis.IntCmd {
+	stream = c.getKey(stream)
+	return c.rdb.XDel(ctx, stream, ids...)
 }
 
-func (rc *Client) HSet(ctx context.Context, key string, values ...interface{}) *redis.IntCmd {
-	key = rc.getKey(key)
-	return rc.rdb.HSet(ctx, key, values...)
+func (c *Client) HSet(ctx context.Context, key string, values ...interface{}) *redis.IntCmd {
+	key = c.getKey(key)
+	return c.rdb.HSet(ctx, key, values...)
 }
 
-func (rc *Client) HGet(ctx context.Context, key string, field string) *redis.StringCmd {
-	key = rc.getKey(key)
-	return rc.rdb.HGet(ctx, key, field)
+func (c *Client) HGet(ctx context.Context, key string, field string) *redis.StringCmd {
+	key = c.getKey(key)
+	return c.rdb.HGet(ctx, key, field)
 }
 
-func (rc *Client) Exists(ctx context.Context, key string) *redis.IntCmd {
-	return rc.rdb.Exists(ctx, rc.getKey(key))
+func (c *Client) Exists(ctx context.Context, key string) *redis.IntCmd {
+	return c.rdb.Exists(ctx, c.getKey(key))
 }
 
-func (rc *Client) Expire(ctx context.Context, key string, duration time.Duration) *redis.BoolCmd {
-	return rc.rdb.Expire(ctx, rc.getKey(key), duration)
+func (c *Client) Expire(ctx context.Context, key string, duration time.Duration) *redis.BoolCmd {
+	return c.rdb.Expire(ctx, c.getKey(key), duration)
 }
 
-func (rc *Client) SRandMember(ctx context.Context, key string) *redis.StringCmd {
-	return rc.rdb.SRandMember(ctx, rc.getKey(key))
+func (c *Client) SRandMember(ctx context.Context, key string) *redis.StringCmd {
+	return c.rdb.SRandMember(ctx, c.getKey(key))
 }
 
-func (rc *Client) SetNX(ctx context.Context, key string, s interface{}, duration time.Duration) *redis.BoolCmd {
-	return rc.rdb.SetNX(ctx, rc.getKey(key), s, duration)
+func (c *Client) SetNX(ctx context.Context, key string, s interface{}, duration time.Duration) *redis.BoolCmd {
+	return c.rdb.SetNX(ctx, c.getKey(key), s, duration)
 }
 
-func (rc *Client) Close() error {
-	return rc.rdb.Close()
+func (c *Client) Close() error {
+	return c.rdb.Close()
 }
 
-func (rc *Client) Type(ctx context.Context, key string) *redis.StatusCmd {
-	key = rc.getKey(key)
-	return rc.rdb.Type(ctx, key)
+func (c *Client) Type(ctx context.Context, key string) *redis.StatusCmd {
+	key = c.getKey(key)
+	return c.rdb.Type(ctx, key)
 }
 
-func (rc *Client) HIncrBy(ctx context.Context, key string, sprint string, i int64) *redis.IntCmd {
-	key = rc.getKey(key)
-	return rc.rdb.HIncrBy(ctx, key, sprint, i)
+func (c *Client) HIncrBy(ctx context.Context, key string, sprint string, i int64) *redis.IntCmd {
+	key = c.getKey(key)
+	return c.rdb.HIncrBy(ctx, key, sprint, i)
 }
 
-func (rc *Client) HLen(ctx context.Context, key string) *redis.IntCmd {
-	key = rc.getKey(key)
-	return rc.rdb.HLen(ctx, key)
+func (c *Client) HLen(ctx context.Context, key string) *redis.IntCmd {
+	key = c.getKey(key)
+	return c.rdb.HLen(ctx, key)
 }
 
-func (rc *Client) HDel(ctx context.Context, key string, fields ...string) *redis.IntCmd {
-	key = rc.getKey(key)
-	return rc.rdb.HDel(ctx, key, fields...)
+func (c *Client) HDel(ctx context.Context, key string, fields ...string) *redis.IntCmd {
+	key = c.getKey(key)
+	return c.rdb.HDel(ctx, key, fields...)
 }
 
-func (rc *Client) Incr(ctx context.Context, key string) *redis.IntCmd {
-	key = rc.getKey(key)
-	return rc.rdb.Incr(ctx, key)
+func (c *Client) Incr(ctx context.Context, key string) *redis.IntCmd {
+	key = c.getKey(key)
+	return c.rdb.Incr(ctx, key)
 }
 
-func (rc *Client) HKeys(ctx context.Context, key string) *redis.StringSliceCmd {
-	key = rc.getKey(key)
-	return rc.rdb.HKeys(ctx, key)
+func (c *Client) HKeys(ctx context.Context, key string) *redis.StringSliceCmd {
+	key = c.getKey(key)
+	return c.rdb.HKeys(ctx, key)
 }
 
 type ZRangeBy struct {
@@ -195,14 +206,14 @@ type ZRangeBy struct {
 	Offset, Count int64
 }
 
-func (rc *Client) ZRangeByScoreWithScores(ctx context.Context, key string, r *ZRangeBy) *redis.ZSliceCmd {
-	key = rc.getKey(key)
-	return rc.rdb.ZRangeByScoreWithScores(ctx, key, &redis.ZRangeBy{Min: r.Min, Max: r.Max, Offset: r.Offset, Count: r.Count})
+func (c *Client) ZRangeByScoreWithScores(ctx context.Context, key string, r *ZRangeBy) *redis.ZSliceCmd {
+	key = c.getKey(key)
+	return c.rdb.ZRangeByScoreWithScores(ctx, key, &redis.ZRangeBy{Min: r.Min, Max: r.Max, Offset: r.Offset, Count: r.Count})
 }
 
-func (rc *Client) ZScore(ctx context.Context, key string, member string) *redis.FloatCmd {
-	key = rc.getKey(key)
-	return rc.rdb.ZScore(ctx, key, member)
+func (c *Client) ZScore(ctx context.Context, key string, member string) *redis.FloatCmd {
+	key = c.getKey(key)
+	return c.rdb.ZScore(ctx, key, member)
 }
 
 type PrefixedPipeliner struct {
@@ -240,18 +251,18 @@ func (p PrefixedPipeliner) Exec(ctx context.Context) ([]redis.Cmder, error) {
 	return p.pipe.Exec(ctx)
 }
 
-func (rc *Client) Pipelined(ctx context.Context, fn func(PrefixedPipeliner) error) ([]redis.Cmder, error) {
-	return rc.rdb.Pipelined(ctx, func(pipe redis.Pipeliner) error {
+func (c *Client) Pipelined(ctx context.Context, fn func(PrefixedPipeliner) error) ([]redis.Cmder, error) {
+	return c.rdb.Pipelined(ctx, func(pipe redis.Pipeliner) error {
 		return fn(PrefixedPipeliner{
-			prefix: rc.prefix,
+			prefix: c.prefix,
 			pipe:   pipe,
 		})
 	})
 }
 
-func (rc *Client) ZRem(ctx context.Context, key string, members ...interface{}) *redis.IntCmd {
-	key = rc.getKey(key)
-	return rc.rdb.ZRem(ctx, key, members...)
+func (c *Client) ZRem(ctx context.Context, key string, members ...interface{}) *redis.IntCmd {
+	key = c.getKey(key)
+	return c.rdb.ZRem(ctx, key, members...)
 }
 
 type Z struct {
@@ -259,7 +270,7 @@ type Z struct {
 	Member interface{}
 }
 
-func (rc *Client) ZAdd(ctx context.Context, key string, members ...*Z) *redis.IntCmd {
+func (c *Client) ZAdd(ctx context.Context, key string, members ...*Z) *redis.IntCmd {
 	zs := make([]*redis.Z, len(members))
 	for i, m := range members {
 		zs[i] = &redis.Z{
@@ -267,51 +278,51 @@ func (rc *Client) ZAdd(ctx context.Context, key string, members ...*Z) *redis.In
 			Member: m.Member,
 		}
 	}
-	key = rc.getKey(key)
-	return rc.rdb.ZAdd(ctx, key, zs...)
+	key = c.getKey(key)
+	return c.rdb.ZAdd(ctx, key, zs...)
 }
 
-func (rc *Client) RPush(ctx context.Context, key string, values ...interface{}) *redis.IntCmd {
-	key = rc.getKey(key)
-	return rc.rdb.RPush(ctx, key, values...)
+func (c *Client) RPush(ctx context.Context, key string, values ...interface{}) *redis.IntCmd {
+	key = c.getKey(key)
+	return c.rdb.RPush(ctx, key, values...)
 }
 
-func (rc *Client) BLPop(ctx context.Context, timeout time.Duration, keys ...string) *redis.StringSliceCmd {
+func (c *Client) BLPop(ctx context.Context, timeout time.Duration, keys ...string) *redis.StringSliceCmd {
 	prefixed := make([]string, len(keys))
 	for i, k := range keys {
-		prefixed[i] = rc.getKey(k)
+		prefixed[i] = c.getKey(k)
 	}
-	return rc.rdb.BLPop(ctx, timeout, prefixed...)
+	return c.rdb.BLPop(ctx, timeout, prefixed...)
 }
 
-func (rc *Client) LPush(ctx context.Context, key string, values ...interface{}) *redis.IntCmd {
-	key = rc.getKey(key)
-	return rc.rdb.LPush(ctx, key, values...)
+func (c *Client) LPush(ctx context.Context, key string, values ...interface{}) *redis.IntCmd {
+	key = c.getKey(key)
+	return c.rdb.LPush(ctx, key, values...)
 }
 
-func (rc *Client) Publish(ctx context.Context, channel string, message interface{}) *redis.IntCmd {
-	channel = rc.getKey(channel)
-	return rc.rdb.Publish(ctx, channel, message)
+func (c *Client) Publish(ctx context.Context, channel string, message interface{}) *redis.IntCmd {
+	channel = c.getKey(channel)
+	return c.rdb.Publish(ctx, channel, message)
 }
 
-func (rc *Client) Subscribe(ctx context.Context, channels ...string) *redis.PubSub {
+func (c *Client) Subscribe(ctx context.Context, channels ...string) *redis.PubSub {
 	prefixed := make([]string, len(channels))
 	for i, k := range channels {
-		prefixed[i] = rc.getKey(k)
+		prefixed[i] = c.getKey(k)
 	}
-	return rc.rdb.Subscribe(ctx, prefixed...)
+	return c.rdb.Subscribe(ctx, prefixed...)
 }
 
-func (rc *Client) TxPipeline() PrefixedPipeliner {
-	pipe := rc.rdb.TxPipeline()
+func (c *Client) TxPipeline() PrefixedPipeliner {
+	pipe := c.rdb.TxPipeline()
 	return PrefixedPipeliner{
-		prefix: rc.prefix,
+		prefix: c.prefix,
 		pipe:   pipe,
 	}
 }
 
-func (rc *Client) Scan(ctx context.Context, cursor uint64, match string, count int64) *redis.ScanCmd {
-	return rc.rdb.Scan(ctx, cursor, match, count)
+func (c *Client) Scan(ctx context.Context, cursor uint64, match string, count int64) *redis.ScanCmd {
+	return c.rdb.Scan(ctx, cursor, match, count)
 }
 
 func NewClient(c *Options) *Client {
